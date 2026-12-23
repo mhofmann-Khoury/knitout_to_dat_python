@@ -4,8 +4,10 @@ This module provides the Outhook_Raster_Pass class, which creates a specialized 
 It extends the Soft_Miss_Raster_Pass to handle yarn carrier outhook functionality.
 """
 
-from knitout_interpreter.knitout_operations.kick_instruction import Kick_Instruction
-from virtual_knitting_machine.Knitting_Machine_Specification import Knitting_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.Knitout_Knitting_Machine import Knitout_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.knitout_loops import Knitout_Loop
+from knitout_interpreter.knitout_operations.needle_instructions import Kick_Instruction
+from knitout_interpreter.knitout_operations.Pause_Instruction import Pause_Instruction
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
 from virtual_knitting_machine.machine_components.yarn_management.Yarn_Carrier_Set import Yarn_Carrier_Set
 
@@ -13,7 +15,7 @@ from knitout_to_dat_python.dat_file_structure.dat_codes.option_value_colors impo
 from knitout_to_dat_python.dat_file_structure.raster_carriage_passes.Raster_Soft_Miss_Pass import Soft_Miss_Raster_Pass
 
 
-class Outhook_Raster_Pass(Soft_Miss_Raster_Pass):
+class Outhook_Raster_Pass[Knitout_LoopT: Knitout_Loop](Soft_Miss_Raster_Pass[Knitout_LoopT]):
     """Used to create a soft-miss carriage pass to outhook a carrier.
 
     This class creates a specialized raster pass for outhook operations, which are used to release yarn carriers from the knitting machine's yarn-inserting hook.
@@ -24,13 +26,13 @@ class Outhook_Raster_Pass(Soft_Miss_Raster_Pass):
         self,
         carrier_position: int,
         carrier_id: int,
-        machine_specification: Knitting_Machine_Specification,
+        machine_specification: Knitout_Machine_Specification[Knitout_LoopT],
         min_knitting_slot: int,
         max_knitting_slot: int,
         stitch_number: int = 5,
         speed_number: int = 0,
         presser_setting: Presser_Setting_Color = Presser_Setting_Color.Off,
-        pause: bool = False,
+        pause_instruction: Pause_Instruction | None = None,
     ):
         """Initialize an Outhook_Raster_Pass.
 
@@ -46,7 +48,7 @@ class Outhook_Raster_Pass(Soft_Miss_Raster_Pass):
             stitch_number (int, optional): Current stitch setting. Defaults to 5.
             speed_number (int, optional): Current speed setting. Defaults to 0.
             presser_setting (Presser_Setting_Color, optional): Current presser mode setting. Defaults to Presser_Setting_Color.Off.
-            pause (bool, optional): Whether this pass should pause. Defaults to False.
+            pause_instruction (Pause_Instruction, optional): The pause instruction to associate with this pass. Defaults to None.
         """
         self.carriage_position: int = carrier_position
         """int: The position of the carrier being outhooked."""
@@ -64,5 +66,5 @@ class Outhook_Raster_Pass(Soft_Miss_Raster_Pass):
             stitch_number=stitch_number,
             speed_number=speed_number,
             presser_setting=presser_setting,
-            pause=pause,
+            pause_instruction=pause_instruction,
         )

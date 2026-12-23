@@ -8,9 +8,16 @@ from __future__ import annotations
 
 from enum import Enum
 
-from knitout_interpreter.knitout_operations.kick_instruction import Kick_Instruction
-from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction_Type
-from knitout_interpreter.knitout_operations.needle_instructions import Knit_Instruction, Miss_Instruction, Needle_Instruction, Split_Instruction, Tuck_Instruction, Xfer_Instruction
+from knitout_interpreter.knitout_operations.needle_instructions import (
+    Drop_Instruction,
+    Kick_Instruction,
+    Knit_Instruction,
+    Miss_Instruction,
+    Needle_Instruction,
+    Split_Instruction,
+    Tuck_Instruction,
+    Xfer_Instruction,
+)
 
 
 class Operation_Color(Enum):
@@ -40,9 +47,6 @@ class Operation_Color(Enum):
     # Knit operations
     KNIT_FRONT = 51
     """int: Indicates a knit operation on the front bed needle."""
-
-    DROP = 51
-    """int: Indicates a drop operation and equivalent to KNIT_FRONT"""
 
     KNIT_BACK = 52
     """int: Indicates a knit operation on the back bed needle."""
@@ -75,39 +79,58 @@ class Operation_Color(Enum):
     """int: Indicates a split from the back bed needle to the aligned front bed needle."""
 
     @property
-    def operation_types(self) -> tuple[type[Needle_Instruction], None] | tuple[type[Knit_Instruction | Tuck_Instruction], type[Knit_Instruction | Tuck_Instruction]]:
-        """Get the operation types associated with this color code.
-
+    def operation_type(self) -> type[Tuck_Instruction] | type[Knit_Instruction] | type[Xfer_Instruction] | type[Split_Instruction] | type[Miss_Instruction] | type[Kick_Instruction]:
+        """
         Returns:
-            tuple[type[Needle_Instruction], type[Needle_Instruction] | None]:
-                A tuple of the front and back operation types for this operation color code.
-                If this is an all needle operation, the first value is the front operation and the second value is the back operation.
-                Otherwise, the first value is the operation type (regardless of position), and the second value is None.
-
+            type[Tuck_Instruction] | type[Knit_Instruction] | type[Xfer_Instruction] | type[Split_Instruction] | type[Miss_Instruction] | type[Kick_Instruction]:
+                The first or only operation type associated with this op-color. For all-needle ops, this indicates the front-bed operation.
         Raises:
             TypeError: If the operation color code is not recognized or mapped to any operation type.
         """
-        if self is Operation_Color.TUCK_FRONT or self is Operation_Color.TUCK_BACK:
-            return Tuck_Instruction, None
-        elif self is Operation_Color.KNIT_FRONT or self is Operation_Color.KNIT_BACK:
-            return Knit_Instruction, None
+        if self in (Operation_Color.TUCK_FRONT, Operation_Color.TUCK_BACK, Operation_Color.TUCK_FRONT_KNIT_BACK, Operation_Color.TUCK_FRONT_TUCK_BACK):
+            return Tuck_Instruction
+        elif self in (Operation_Color.KNIT_FRONT, Operation_Color.KNIT_BACK, Operation_Color.KNIT_FRONT_KNIT_BACK, Operation_Color.KNIT_FRONT_TUCK_BACK):
+            return Knit_Instruction
         elif self is Operation_Color.XFER_TO_BACK or self is Operation_Color.XFER_TO_FRONT:
-            return Xfer_Instruction, None
+            return Xfer_Instruction
         elif self is Operation_Color.SPLIT_TO_BACK or self is Operation_Color.SPLIT_TO_FRONT:
-            return Split_Instruction, None
+            return Split_Instruction
         elif self is Operation_Color.MISS_FRONT or self is Operation_Color.MISS_BACK:
-            return Miss_Instruction, None
+            return Miss_Instruction
         elif self is Operation_Color.SOFT_MISS:
-            return Kick_Instruction, None
-        elif self is Operation_Color.KNIT_FRONT_KNIT_BACK:
-            return Knit_Instruction, Knit_Instruction
-        elif self is Operation_Color.TUCK_FRONT_TUCK_BACK:
-            return Tuck_Instruction, Tuck_Instruction
-        elif self is Operation_Color.TUCK_FRONT_KNIT_BACK:
-            return Tuck_Instruction, Knit_Instruction
-        elif self is Operation_Color.KNIT_FRONT_TUCK_BACK:
-            return Knit_Instruction, Tuck_Instruction
-        raise TypeError(f"Couldn't identify operation type for {self}")
+            return Kick_Instruction
+
+    @property
+    def front_operation_type(self) -> type[Tuck_Instruction] | type[Knit_Instruction]:
+        """
+        Returns:
+            type[Tuck_Instruction] | type[Knit_Instruction] | None: The back operation type associated with this op-color for all-needle ops, or None if this is not an all-needle op.
+        """
+        if self in (Operation_Color.TUCK_FRONT_KNIT_BACK, Operation_Color.TUCK_FRONT_TUCK_BACK):
+            return Tuck_Instruction
+        elif self in (Operation_Color.KNIT_FRONT_KNIT_BACK, Operation_Color.KNIT_FRONT_TUCK_BACK):
+            return Knit_Instruction
+        raise TypeError(f"Op-color {self} indicates a single bed operation, not an all-needle operation with front and back operations")
+
+    @property
+    def back_operation_type(self) -> type[Tuck_Instruction] | type[Knit_Instruction] | None:
+        """
+        Returns:
+            type[Tuck_Instruction] | type[Knit_Instruction] | None: The back operation type associated with this op-color for all-needle ops, or None if this is not an all-needle op.
+        """
+        if self in (Operation_Color.TUCK_FRONT_KNIT_BACK, Operation_Color.KNIT_FRONT_KNIT_BACK):
+            return Knit_Instruction
+        elif self in (Operation_Color.TUCK_FRONT_TUCK_BACK, Operation_Color.KNIT_FRONT_TUCK_BACK):
+            return Tuck_Instruction
+        return None
+
+    @property
+    def is_all_needle(self) -> bool:
+        """
+        Returns:
+            bool: True if this op-color indicates an all-needle operation with front and back operations. False, otherwise.
+        """
+        return self.back_operation_type is not None
 
     @property
     def is_front(self) -> bool:
@@ -116,7 +139,7 @@ class Operation_Color(Enum):
         Returns:
             bool: True if operation only occurs on front bed. False, otherwise.
         """
-        return self in [Operation_Color.KNIT_FRONT, Operation_Color.TUCK_FRONT, Operation_Color.MISS_FRONT, Operation_Color.SPLIT_TO_BACK, Operation_Color.XFER_TO_BACK]
+        return self in [Operation_Color.KNIT_FRONT, Operation_Color.TUCK_FRONT, Operation_Color.MISS_FRONT, Operation_Color.SPLIT_TO_BACK, Operation_Color.XFER_TO_BACK, Operation_Color.SOFT_MISS]
 
     @property
     def is_back(self) -> bool:
@@ -214,7 +237,7 @@ class Operation_Color(Enum):
         return int(self)
 
     @staticmethod
-    def get_operation_color(instruction: Needle_Instruction) -> Operation_Color:
+    def get_operation_color(instruction: Needle_Instruction | int) -> Operation_Color:
         """Convert a needle instruction to its corresponding operation color.
 
         This function maps different types of needle instructions to their appropriate Operation_Color enumeration values based on the instruction type and needle position.
@@ -228,19 +251,22 @@ class Operation_Color(Enum):
         Raises:
             ValueError: If no operation color corresponds to the given instruction type.
         """
-        if instruction.instruction_type == Knitout_Instruction_Type.Knit:
+        if isinstance(instruction, int):
+            try:
+                return Operation_Color(instruction)
+            except ValueError:
+                raise ValueError(f"No operation color corresponds to the integer value: {instruction}") from None
+        if isinstance(instruction, (Knit_Instruction, Drop_Instruction)):
             return Operation_Color.KNIT_FRONT if instruction.needle.is_front else Operation_Color.KNIT_BACK
-        elif instruction.instruction_type == Knitout_Instruction_Type.Tuck:
+        elif isinstance(instruction, Tuck_Instruction):
             return Operation_Color.TUCK_FRONT if instruction.needle.is_front else Operation_Color.TUCK_BACK
-        elif instruction.instruction_type == Knitout_Instruction_Type.Miss:
-            return Operation_Color.MISS_FRONT if instruction.needle.is_front else Operation_Color.MISS_BACK
-        elif instruction.instruction_type == Knitout_Instruction_Type.Split:
-            return Operation_Color.SPLIT_TO_BACK if instruction.needle.is_front else Operation_Color.SPLIT_TO_FRONT
-        elif instruction.instruction_type == Knitout_Instruction_Type.Xfer:
-            return Operation_Color.XFER_TO_BACK if instruction.needle.is_front else Operation_Color.XFER_TO_FRONT
-        elif instruction.instruction_type is Knitout_Instruction_Type.Kick:
+        elif isinstance(instruction, Kick_Instruction):
             return Operation_Color.SOFT_MISS
-        elif instruction.instruction_type is Knitout_Instruction_Type.Drop:
-            return Operation_Color.DROP
+        elif isinstance(instruction, Miss_Instruction):
+            return Operation_Color.MISS_FRONT if instruction.needle.is_front else Operation_Color.MISS_BACK
+        elif isinstance(instruction, Split_Instruction):
+            return Operation_Color.SPLIT_TO_BACK if instruction.needle.is_front else Operation_Color.SPLIT_TO_FRONT
+        elif isinstance(instruction, Xfer_Instruction):
+            return Operation_Color.XFER_TO_BACK if instruction.needle.is_front else Operation_Color.XFER_TO_FRONT
         else:
             raise ValueError(f"No operation color corresponds to the instruction {instruction}.")

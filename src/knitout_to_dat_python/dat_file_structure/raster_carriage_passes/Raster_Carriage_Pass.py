@@ -5,10 +5,20 @@ It converts knitout operations into colored pixels and option line settings base
 """
 
 from knitout_interpreter.knitout_execution_structures.Carriage_Pass import Carriage_Pass
-from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction_Type
-from virtual_knitting_machine.Knitting_Machine_Specification import Knitting_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.Knitout_Knitting_Machine import Knitout_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.knitout_loops import Knitout_Loop
+from knitout_interpreter.knitout_operations.needle_instructions import (
+    Directed_Instruction,
+    Drop_Instruction,
+    Knit_Pass_Instruction,
+    Miss_Instruction,
+    Split_Instruction,
+    Xfer_Instruction,
+    Yarn_to_Needle_Instruction,
+)
+from knitout_interpreter.knitout_operations.Pause_Instruction import Pause_Instruction
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
-from virtual_knitting_machine.machine_components.needles.Needle import Needle
+from virtual_knitting_machine.machine_components.needles.Needle import Needle_Specification
 
 from knitout_to_dat_python.dat_file_structure.dat_codes.dat_file_color_codes import OPTION_LINE_COUNT, STOPPING_MARK
 from knitout_to_dat_python.dat_file_structure.dat_codes.operation_colors import Operation_Color
@@ -28,7 +38,7 @@ from knitout_to_dat_python.dat_file_structure.dat_codes.option_value_colors impo
 )
 
 
-class Raster_Carriage_Pass:
+class Raster_Carriage_Pass[Pass_Instruction_Type: Knit_Pass_Instruction | Drop_Instruction | Miss_Instruction | Split_Instruction | Xfer_Instruction, Knitout_LoopT: Knitout_Loop]:
     """Wrapper for Carriage_Pass that extracts information needed for DAT raster generation.
 
     This class converts knitout operations into colored pixels and option line settings that can be used to generate DAT file raster data.
@@ -37,15 +47,14 @@ class Raster_Carriage_Pass:
 
     def __init__(
         self,
-        carriage_pass: Carriage_Pass,
-        machine_specification: Knitting_Machine_Specification,
+        carriage_pass: Carriage_Pass[Pass_Instruction_Type],
+        machine_specification: Knitout_Machine_Specification[Knitout_LoopT],
         min_knitting_slot: int,
         max_knitting_slot: int,
         hook_operation: Hook_Operation_Color = Hook_Operation_Color.No_Hook_Operation,
         stitch_number: int = 5,
         speed_number: int = 0,
         presser_setting: Presser_Setting_Color = Presser_Setting_Color.Off,
-        pause: bool = False,
         knit_cancel: Knit_Cancel_Color = Knit_Cancel_Color.Standard,
         drop_sinker: bool = False,
     ):
@@ -60,7 +69,6 @@ class Raster_Carriage_Pass:
             stitch_number (int, optional): Current stitch setting. Defaults to 5.
             speed_number (int, optional): Current speed setting. Defaults to 0.
             presser_setting (Presser_Setting_Color, optional): Current presser mode ('on', 'off', 'auto'). Defaults to Presser_Setting_Color.Off.
-            pause (bool, optional): Whether this pass should pause. Defaults to False.
             knit_cancel (Knit_Cancel_Color, optional): Knit cancel mode setting. Will be reset to true for transfer carriage passes. Defaults to Knit_Cancel_Color.Standard.
             drop_sinker (bool, optional): Set to true to set "drop failure, sinker reset". Defaults to False.
 
@@ -70,7 +78,7 @@ class Raster_Carriage_Pass:
         self.drop_sinker: bool = drop_sinker
         """bool: Whether drop sinker mode is enabled."""
 
-        self.carriage_pass: Carriage_Pass = carriage_pass
+        self.carriage_pass: Carriage_Pass[Pass_Instruction_Type] = carriage_pass
         """Carriage_Pass: The wrapped carriage pass object."""
 
         self._knit_cancel: Knit_Cancel_Color = Knit_Cancel_Color.Standard
@@ -80,7 +88,12 @@ class Raster_Carriage_Pass:
         """Hook_Operation_Color: The hook operation setting for this pass."""
 
         if self.hook_operation is Hook_Operation_Color.In_Hook_Operation:
-            assert self.carriage_pass.direction is Carriage_Pass_Direction.Leftward, "Knitout Error: Cannot inhook on a rightward knitting pass."
+            if not Carriage_Pass.is_directed_pass(self.carriage_pass):
+                raise TypeError("Inhooks require carriage pass of Knitting instructions (e.g., knit, tuck)")
+            first_instruction = self.carriage_pass.first_instruction
+            assert isinstance(first_instruction, Directed_Instruction)
+            if first_instruction.direction is not Carriage_Pass_Direction.Leftward:
+                raise ValueError("Knitout Error: Cannot inhook on a rightward knitting pass.")
 
         self.max_knitting_slot: int = max_knitting_slot
         """int: The maximum slot of knitting operations in this file."""
@@ -88,7 +101,7 @@ class Raster_Carriage_Pass:
         self.min_knitting_slot: int = min_knitting_slot
         """int: The minimum slot of knitting operations in this file."""
 
-        self.machine_specification: Knitting_Machine_Specification = machine_specification
+        self.machine_specification: Knitout_Machine_Specification[Knitout_LoopT] = machine_specification
         """Knitting_Machine_Specification: The machine specification for the knitout file."""
 
         self.stitch_number: int = stitch_number
@@ -100,17 +113,14 @@ class Raster_Carriage_Pass:
         self.presser_setting: Presser_Setting_Color = presser_setting
         """Presser_Setting_Color: Current presser mode setting."""
 
-        self._pause: bool = pause
-        """bool: Whether this pass should pause."""
-
         # Process the carriage pass into raster data
         self.slot_colors: dict[int, Operation_Color] = {}  # slot_number -> color_code
         """dict[int, Operation_Color]: Dictionary mapping slot numbers to their operation color codes."""
 
-        self.left_option_line_settings: dict[Left_Option_Lines, int] = {opt: 0 for opt in Left_Option_Lines}
+        self.left_option_line_settings: dict[Left_Option_Lines, int] = dict.fromkeys(Left_Option_Lines, 0)
         """dict[Left_Option_Lines, int]: Dictionary of left option line settings."""
 
-        self.right_option_line_settings: dict[Right_Option_Lines, int] = {opt: 0 for opt in Right_Option_Lines}
+        self.right_option_line_settings: dict[Right_Option_Lines, int] = dict.fromkeys(Right_Option_Lines, 0)
         """dict[Right_Option_Lines, int]: Dictionary of right option line settings."""
 
         self._process_operations()
@@ -135,7 +145,7 @@ class Raster_Carriage_Pass:
         Args:
             value (Knit_Cancel_Color): The knit cancel setting to apply.
         """
-        if self.carriage_pass.xfer_pass:
+        if Carriage_Pass.is_xfer_pass(self.carriage_pass):
             self._knit_cancel = Knit_Cancel_Color.Knit_Cancel
         else:
             self._knit_cancel = value
@@ -170,34 +180,21 @@ class Raster_Carriage_Pass:
         self._set_option_lines()
 
     @property
-    def empty_pass(self) -> bool:
-        """Check if there are no needle operations in this carriage pass.
-
-        Returns:
-            bool: True if there are no needle operations in this carriage pass.
-        """
-        return len(self.carriage_pass) == 0
-
-    @property
-    def min_slot(self) -> int | None:
+    def min_slot(self) -> int:
         """Get the leftmost slot that operations will occur on.
 
         Returns:
-            int | None: None if there are no needle operations in this carriage pass. Otherwise, return the leftmost slot that operations will occur on.
+            int:The leftmost slot that operations will occur on.
         """
-        if self.empty_pass:
-            return None
         return min(self.slot_colors)
 
     @property
-    def max_slot(self) -> int | None:
+    def max_slot(self) -> int:
         """Get the rightmost slot that operations will occur on.
 
         Returns:
-            int | None: None if there are no needle operations in this carriage pass.  Otherwise, return the rightmost slot that operations will occur on.
+            int: The rightmost slot that operations will occur on.
         """
-        if self.empty_pass:
-            return None
         return max(self.slot_colors)
 
     def _process_operations(self) -> None:
@@ -209,36 +206,33 @@ class Raster_Carriage_Pass:
         Raises:
             RuntimeError: If all-needle operations cannot be combined for a given slot.
         """
-        rightward_order_needles = self.carriage_pass.rightward_sorted_needles()
+        rightward_order_needles = self.carriage_pass.rightward_sorted_needles
         needle_instructions = self.carriage_pass.instructions_by_needles(rightward_order_needles)
         for instruction in needle_instructions:
             slot_number = self._needle_to_slot(instruction.needle)
             instruction_color = Operation_Color.get_operation_color(instruction)
             if slot_number in self.slot_colors:  # An instruction is already set for this slot
-                assert self.carriage_pass.all_needle_rack, f"Cannot do two operations on slot {slot_number} unless all-needle-knitting."
+                if not self.carriage_pass.all_needle_rack:
+                    raise RuntimeError(f"Cannot do two operations on slot {slot_number} unless all-needle-knitting.")
                 cur_instruction_color = self.slot_colors[slot_number]
                 all_needle_color = instruction_color.get_all_needle(cur_instruction_color)
                 if all_needle_color is None:
                     raise RuntimeError(f"Cannot all needle {cur_instruction_color} and {instruction_color} on slot {slot_number}")
-                else:
-                    assert isinstance(all_needle_color, Operation_Color)
-                    instruction_color = all_needle_color
+                instruction_color = all_needle_color
             self.slot_colors[slot_number] = instruction_color
 
-    def _needle_to_slot(self, needle: Needle) -> int:
+    def _needle_to_slot(self, needle: Needle_Specification) -> int:
         """Convert needle to slot number (accounting for racking).
 
         Args:
-            needle (Needle): The needle to convert to a slot number.
+            needle (Needle_Specification): The needle to convert to a slot number.
 
         Returns:
             int: The slot number corresponding to the needle position.
         """
-        assert isinstance(needle.position, int)
         if needle.is_front:
             return needle.position
         else:
-            assert isinstance(self.carriage_pass.rack, int)
             return needle.position + self.carriage_pass.rack
 
     def _set_option_lines(self) -> None:
@@ -253,7 +247,7 @@ class Raster_Carriage_Pass:
         self._set_speed_options()
         self._set_transfer_stitch_option()
         self._set_presser_mode_option()
-        self._set_pause_option()
+        self.set_pause_option()
         self._set_direction_options()
         self._set_drop_sinker_option()
         self._set_knit_cancel_option()
@@ -266,7 +260,7 @@ class Raster_Carriage_Pass:
         Returns:
             bool: True if the carriage pass has splits. False otherwise.
         """
-        return bool(self.carriage_pass.contains_instruction_type(Knitout_Instruction_Type.Split))
+        return self.carriage_pass.contains_instruction_type(Split_Instruction)
 
     def _set_amiss_split_hook_options(self) -> None:
         """Set the amiss_split_hook options based on carriage pass instruction types.
@@ -297,19 +291,21 @@ class Raster_Carriage_Pass:
         Configures carrier-related option lines including yarn carrier numbers, hook operations, and carrier gripper settings based on the carriage pass characteristics and hook operation type.
 
         Raises:
-            AssertionError: If hook operation is not No_Hook_Operation for transfer passes.
+            ValueError: If hook operation is not No_Hook_Operation for transfer or drop passes.
         """
-        if self.carriage_pass.xfer_pass:
-            self.right_option_line_settings[Right_Option_Lines.Yarn_Carrier_Number] = 0
-            assert self.hook_operation is Hook_Operation_Color.No_Hook_Operation
-        else:
-            carriers_int = carriers_to_int(self.carriage_pass.carrier_set)
+        if Carriage_Pass.is_yarn_pass(self.carriage_pass):
+            first_instruction = self.carriage_pass.first_instruction
+            carriers_int = carriers_to_int(first_instruction.carrier_set)
             self.right_option_line_settings[Right_Option_Lines.Yarn_Carrier_Number] = carriers_int
             self.right_option_line_settings[Right_Option_Lines.Hook_Operation] = int(self.hook_operation)
             if self.hook_operation is Hook_Operation_Color.In_Hook_Operation:
                 self.right_option_line_settings[Right_Option_Lines.Carrier_Gripper] = carriers_int
             elif self.hook_operation is Hook_Operation_Color.Out_Hook_Operation:
                 self.right_option_line_settings[Right_Option_Lines.Carrier_Gripper] = 100 + carriers_int  # outhook carrier numbers are set with the 100 value.
+        else:  # Does not have a yarn to operate on
+            self.right_option_line_settings[Right_Option_Lines.Yarn_Carrier_Number] = 0
+            if self.hook_operation is not Hook_Operation_Color.No_Hook_Operation:
+                raise ValueError(f"Cannot use hook operation in {"xfer" if Carriage_Pass.is_xfer_pass(self.carriage_pass) else "drop"} passes.")
 
     def _set_rack_options(self) -> None:
         """Set the racking option lines.
@@ -372,11 +368,16 @@ class Raster_Carriage_Pass:
         """
         self.right_option_line_settings[Right_Option_Lines.Presser_Mode] = self.presser_setting.presser_option(self.carriage_pass)
 
-    def _set_pause_option(self) -> None:
+    def set_pause_option(self, pause_instruction: Pause_Instruction | None = None) -> None:
         """Set the pause option line.
 
         Configures the pause option line if pause is enabled for this pass.
+
+        Args:
+            pause_instruction (Pause_Instruction, optional): Optionally add a pause instruction to the carriage pass and force pause setting. Defaults to no added pause.
         """
+        if pause_instruction is not None:
+            self.carriage_pass.add_pause(pause_instruction)
         if self.pause:
             self.left_option_line_settings[Left_Option_Lines.Pause_Option] = int(Pause_Color.Pause)
 
@@ -387,17 +388,7 @@ class Raster_Carriage_Pass:
         Returns:
             bool: True if this carriage pass will have a pause option.
         """
-        return self._pause
-
-    @pause.setter
-    def pause(self, value: bool) -> None:
-        """Set the pause option for this carriage pass.
-
-        Args:
-            value (bool): Whether this pass should pause.
-        """
-        self._pause = value
-        self._set_pause_option()
+        return self.carriage_pass.has_pause
 
     @property
     def direction_color(self) -> Carriage_Pass_Direction_Color:
@@ -433,12 +424,8 @@ class Raster_Carriage_Pass:
         """Get the range of slots this pass operates on.
 
         Returns:
-            tuple[int, int]: The range of slots this pass operates on. Returns (0, 0) for empty passes.
+            tuple[int, int]: The range of slots this pass operates on.
         """
-        if self.empty_pass:
-            return 0, 0
-        assert self.min_slot is not None
-        assert self.max_slot is not None
         return self.min_slot, self.max_slot
 
     def _get_stopping_marks(self) -> tuple[int, int]:
@@ -591,7 +578,8 @@ class Raster_Carriage_Pass:
             str: String representation showing slot range, direction, carriers, and operation count.
         """
         slot_range = self.get_slot_range()
-        direction = self.carriage_pass.direction.name if self.carriage_pass.direction else "None"
-        carriers = self.carriage_pass.carrier_set.carrier_ids if self.carriage_pass.carrier_set else []
+        first_instruction = self.carriage_pass.first_instruction
+        direction = first_instruction.direction.name if isinstance(first_instruction, Directed_Instruction) else "None"
+        carriers = first_instruction.carrier_set.carrier_ids if isinstance(first_instruction, Yarn_to_Needle_Instruction) else []
 
         return f"Raster_Pass(slots={slot_range}, direction={direction}, " f"carriers={carriers}, operations={len(self.slot_colors)})"

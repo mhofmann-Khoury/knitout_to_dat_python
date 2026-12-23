@@ -9,15 +9,15 @@ import os
 import struct
 
 from knitout_interpreter.knitout_execution_structures.Carriage_Pass import Carriage_Pass
+from knitout_interpreter.knitout_execution_structures.knitout_header import Knitting_Machine_Header
+from knitout_interpreter.knitout_execution_structures.Knitout_Knitting_Machine import Knitout_Knitting_Machine, Knitout_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.knitout_program import Knitout_Program
 from knitout_interpreter.knitout_language.Knitout_Parser import parse_knitout
 from knitout_interpreter.knitout_operations.carrier_instructions import Inhook_Instruction, Outhook_Instruction, Releasehook_Instruction
-from knitout_interpreter.knitout_operations.Header_Line import Knitting_Machine_Header
-from knitout_interpreter.knitout_operations.kick_instruction import Kick_Instruction
 from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction
-from knitout_interpreter.knitout_operations.Knitout_Line import Knitout_Line
+from knitout_interpreter.knitout_operations.needle_instructions import Kick_Instruction
 from knitout_interpreter.knitout_operations.Pause_Instruction import Pause_Instruction
-from virtual_knitting_machine.Knitting_Machine import Knitting_Machine
-from virtual_knitting_machine.Knitting_Machine_Specification import Knitting_Machine_Specification, Knitting_Position
+from virtual_knitting_machine.Knitting_Machine_Specification import Knitting_Position
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
 from virtual_knitting_machine.machine_components.yarn_management.Yarn_Carrier_Set import Yarn_Carrier_Set
 
@@ -106,8 +106,8 @@ class Knitout_to_Dat_Converter:
             raise FileNotFoundError(f"Knitout file not found: {self._knitout}")
         self._dat_filename: str = dat_filename
         # Knitout parsing results
-        self._knitout_lines: list[Knitout_Line] = parse_knitout(self._knitout, pattern_is_file=self._knitout_is_file)
-        self._knitout_executer: Knitout_Executer_With_Kickbacks = Knitout_Executer_With_Kickbacks(self._knitout_lines, Knitting_Machine())
+        self._knitout_lines: Knitout_Program = parse_knitout(self._knitout, pattern_is_file=self._knitout_is_file)
+        self._knitout_executer: Knitout_Executer_With_Kickbacks = Knitout_Executer_With_Kickbacks(self._knitout_lines, Knitout_Knitting_Machine())
         self._leftmost_slot: int = 0
         self._rightmost_slot: int = 0
         self._set_slot_range()
@@ -150,8 +150,8 @@ class Knitout_to_Dat_Converter:
             Returns:
                 tuple[int, int]: Left most and Right most needle positions in the carriage pass.
             """
-            sorted_needles = carriage_pass.rightward_sorted_needles()
-            return int(sorted_needles[0].racked_position_on_front(carriage_pass.rack)), int(sorted_needles[-1].racked_position_on_front(carriage_pass.rack))
+            sorted_needles = carriage_pass.rightward_sorted_needles
+            return int(sorted_needles[0].slot_by_racking(carriage_pass.rack)), int(sorted_needles[-1].slot_by_racking(carriage_pass.rack))
 
         min_left, max_right = 1000, -1
         for cp in self._knitout_executer.process:
@@ -202,13 +202,13 @@ class Knitout_to_Dat_Converter:
         return self._knitout_executer.executed_header
 
     @property
-    def machine_specification(self) -> Knitting_Machine_Specification:
+    def machine_specification(self) -> Knitout_Machine_Specification:
         """Get the Knitting Machine Specification parsed from the given knitout header.
 
         Returns:
             Knitting_Machine_Specification: The Knitting Machine Specification parsed from the given knitout header.
         """
-        return self.knitout_header.machine.machine_specification
+        return self.knitout_header.specification
 
     @property
     def specified_carrier_count(self) -> int:
@@ -227,8 +227,6 @@ class Knitout_to_Dat_Converter:
             Knitting_Position: The position on the bed to knit on given the knitout file header or default values. Defaults to Right side of bed.
         """
         position = self.machine_specification.position
-        if isinstance(position, str):
-            return Knitting_Position(position)
         return position
 
     @property
@@ -490,9 +488,9 @@ class Knitout_to_Dat_Converter:
         """
         raster_passes: list[Raster_Carriage_Pass] = []
         inhook_carriers: set[int] = set()
-        current_machine_state = Knitting_Machine(self.machine_specification)
+        current_machine_state: Knitout_Knitting_Machine = Knitout_Knitting_Machine(self.machine_specification)
 
-        pause_after_next_pass: bool = False
+        pause_without_cp: Pause_Instruction | None = None
         for execution in self._knitout_executer.process:
             if isinstance(execution, Knitout_Instruction):
                 instruction = execution
@@ -504,34 +502,33 @@ class Knitout_to_Dat_Converter:
                 elif isinstance(instruction, Outhook_Instruction):
                     last_raster_pass = raster_passes[-1]
                     if (
-                        last_raster_pass.carriage_pass.direction is Carriage_Pass_Direction.Rightward
-                        and last_raster_pass.carriage_pass.carrier_set is not None
-                        and len(last_raster_pass.carriage_pass.carrier_set.carrier_ids) == 1
-                        and last_raster_pass.carriage_pass.carrier_set.carrier_ids[0] == instruction.carrier_id
+                        Carriage_Pass.is_yarn_pass(last_raster_pass.carriage_pass)
+                        and last_raster_pass.carriage_pass.direction is Carriage_Pass_Direction.Rightward
+                        and len(last_raster_pass.carriage_pass.carrier_set) == 1
+                        and last_raster_pass.carriage_pass.carrier_set[0] == instruction.carrier_id
                     ):
                         last_raster_pass.hook_operation = Hook_Operation_Color.Out_Hook_Operation
+                        if pause_without_cp is not None:
+                            last_raster_pass.set_pause_option(pause_without_cp)
                     else:
-                        outhook_passes = self._raster_outhook(current_machine_state, instruction)
+                        outhook_passes = self._raster_outhook(current_machine_state, instruction, pause_without_cp)
                         raster_passes.extend(outhook_passes)
                 elif isinstance(instruction, Pause_Instruction):
-                    pause_after_next_pass = True
+                    pause_without_cp = instruction
                 instruction.execute(current_machine_state)  # update machine state as the raster progresses.
             elif isinstance(execution, Carriage_Pass):
                 carriage_pass = execution
                 hook_operation = Hook_Operation_Color.No_Hook_Operation
-                if carriage_pass.carrier_set is not None:
+                if Carriage_Pass.is_yarn_pass(carriage_pass):
                     for cid in carriage_pass.carrier_set.carrier_ids:
                         if cid in inhook_carriers:
                             hook_operation = Hook_Operation_Color.In_Hook_Operation
                             inhook_carriers.remove(cid)
                 raster_pass = Raster_Carriage_Pass(
-                    carriage_pass, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot, hook_operation=hook_operation, pause=pause_after_next_pass
+                    carriage_pass, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot, hook_operation=hook_operation
                 )
-                pause_after_next_pass = False  # reset pause after it has been applied to an instruction.
                 raster_passes.append(raster_pass)
-                carriage_pass.execute(current_machine_state)  # update teh machine state as the raster progresses
-        if pause_after_next_pass:  # if pause after next pass is still set, add it to the last operation.
-            raster_passes[-1].pause = True
+                carriage_pass.execute(current_machine_state)  # update the machine state as the raster progresses
 
         if self._leftmost_slot < 0:
             for raster_pass in raster_passes:
@@ -547,33 +544,38 @@ class Knitout_to_Dat_Converter:
                 last_color = direction_color
         return raster_passes
 
-    def _raster_outhook(self, current_machine_state: Knitting_Machine, outhook_instruction: Outhook_Instruction) -> list[Soft_Miss_Raster_Pass]:
+    def _raster_outhook(self, current_machine_state: Knitout_Knitting_Machine, outhook_instruction: Outhook_Instruction, with_pause: Pause_Instruction | None = None) -> list[Soft_Miss_Raster_Pass]:
         """Create raster passes for outhook operations.
 
         Generates the necessary raster passes to perform an outhook operation, including an optional preliminary kick pass if the carriage is in the wrong direction.
 
         Args:
-            current_machine_state (Knitting_Machine): The current state of the knitting machine.
+            current_machine_state (Knitout_Knitting_Machine): The current state of the knitting machine.
             outhook_instruction (Outhook_Instruction): The outhook instruction to convert to raster passes.
+            with_pause (Pause_Instruction, optional): A pause instruction not associated with a carriage pass to add to the pass associated with the outhook operation.
 
         Returns:
             list[Soft_Miss_Raster_Pass]: List of raster passes needed to execute the outhook operation.
 
         Raises:
-            AssertionError: If the carrier to be outhooked has no position.
+            ValueError: If the carrier to be outhooked has no position.
         """
         outhook_passes = []
-        carrier_position = current_machine_state.carrier_system[outhook_instruction.carrier_id].position
-        assert isinstance(carrier_position, int), f"Cannot outhook a carrier that has no position: {outhook_instruction.carrier_id}"
+        outhook_carrier = current_machine_state.carrier_system[outhook_instruction.carrier_id]
+        carrier_position = outhook_carrier.slot_number if outhook_carrier.is_active else None
+        if not isinstance(carrier_position, int):
+            raise ValueError(f"Cannot outhook a carrier that has no position: {outhook_instruction.carrier_id}")
         if current_machine_state.carriage.last_direction is Carriage_Pass_Direction.Rightward:  # Need to reset carriage pass so that release is on its own pass.
             kick_for_out = Kick_Instruction(carrier_position, Carriage_Pass_Direction.Leftward, Yarn_Carrier_Set([outhook_instruction.carrier_id]), comment="Kick to outhook rightward on new pass.")
             soft_miss_pass = Soft_Miss_Raster_Pass(kick_for_out, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot)
             outhook_passes.append(soft_miss_pass)
-        outhook_pass = Outhook_Raster_Pass(carrier_position, outhook_instruction.carrier_id, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot)
+        outhook_pass = Outhook_Raster_Pass(
+            carrier_position, outhook_instruction.carrier_id, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot, pause_instruction=with_pause
+        )
         outhook_passes.append(outhook_pass)
         return outhook_passes
 
-    def _raster_releasehook(self, current_machine_state: Knitting_Machine, release_instruction: Releasehook_Instruction) -> list[Soft_Miss_Raster_Pass]:
+    def _raster_releasehook(self, current_machine_state: Knitout_Knitting_Machine, release_instruction: Releasehook_Instruction) -> list[Soft_Miss_Raster_Pass]:
         """Create raster passes for releasehook operations.
 
         Generates the necessary raster passes to perform a releasehook operation.
@@ -581,7 +583,7 @@ class Knitout_to_Dat_Converter:
         If the carriage's last move was in the release direction, a Soft-Miss pass is added with knit-cancel for carriage movement.
 
         Args:
-            current_machine_state (Knitting_Machine): The current state of the knitting process that is being rendered. Used to get carrier and carriage position data.
+            current_machine_state (Knitout_Knitting_Machine): The current state of the knitting process that is being rendered. Used to get carrier and carriage position data.
             release_instruction (Releasehook_Instruction): The release hook instruction to raster.
 
         Returns:
@@ -591,10 +593,11 @@ class Knitout_to_Dat_Converter:
             AssertionError: If the carrier to be released has no position.
         """
         release_passes = []
-        release_carrier_position = current_machine_state.carrier_system[release_instruction.carrier_id].position
+        release_carrier = current_machine_state.carrier_system[release_instruction.carrier_id]
+        release_carrier_position = release_carrier.slot_number if release_carrier.is_active else None
         assert isinstance(release_carrier_position, int), f"Cannot release a carrier that has no position: {release_instruction.carrier_id}"
         if current_machine_state.carrier_system.hook_input_direction is current_machine_state.carriage.last_direction:  # Add a miss pass to align the carriage for correct release direction.
-            kick_to_release = Kick_Instruction(release_carrier_position, ~current_machine_state.carrier_system.hook_input_direction, comment="Kick to set release direction.")
+            kick_to_release = Kick_Instruction(release_carrier_position, ~current_machine_state.carrier_system.hook_input_direction, Yarn_Carrier_Set([]), comment="Kick to set release direction.")
             soft_miss_pass = Soft_Miss_Raster_Pass(kick_to_release, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot)
             release_passes.append(soft_miss_pass)
         releasehook_pass = Releasehook_Raster_Pass(release_carrier_position, self.machine_specification, min_knitting_slot=self.leftmost_slot, max_knitting_slot=self.rightmost_slot)

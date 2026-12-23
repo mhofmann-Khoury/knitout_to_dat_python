@@ -7,15 +7,18 @@ It handles the complete reverse conversion pipeline including DAT file reading, 
 import struct
 
 from knitout_interpreter.knitout_execution_structures.Carriage_Pass import Carriage_Pass
+from knitout_interpreter.knitout_execution_structures.knitout_header import Knitting_Machine_Header
+from knitout_interpreter.knitout_execution_structures.Knitout_Knitting_Machine import Knitout_Knitting_Machine
 from knitout_interpreter.knitout_operations.carrier_instructions import Inhook_Instruction, Releasehook_Instruction
-from knitout_interpreter.knitout_operations.Header_Line import get_machine_header
-from knitout_interpreter.knitout_operations.kick_instruction import Kick_Instruction
 from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction
+from knitout_interpreter.knitout_operations.needle_instructions import Kick_Instruction
 from knitout_interpreter.knitout_operations.Rack_Instruction import Rack_Instruction
-from virtual_knitting_machine.Knitting_Machine import Knitting_Machine
 
 from knitout_to_dat_python.dat_file_structure.dat_codes.dat_file_color_codes import WIDTH_SPECIFIER
-from knitout_to_dat_python.dat_file_structure.raster_carriage_passes.Pixel_Carriage_Pass_Converter import Pixel_Carriage_Pass_Converter
+from knitout_to_dat_python.dat_file_structure.raster_carriage_passes.pixel_carriage_passes.pixel_carriage_pass_converter_factory import (
+    Pixel_Pass_Converter_Of_Any_Family,
+    pixel_carriage_pass_converter_typed_to_first_slot,
+)
 
 
 class Dat_to_Knitout_Converter:
@@ -44,7 +47,7 @@ class Dat_to_Knitout_Converter:
         self._set_expected_pattern_width(pattern_buffer)
         self._trim_startup_sequence()
         self._trim_end_sequence()
-        self._rasters: list[Pixel_Carriage_Pass_Converter] = [Pixel_Carriage_Pass_Converter(row, pattern_buffer=pattern_buffer) for row in self._pixels]
+        self._rasters: list[Pixel_Pass_Converter_Of_Any_Family] = [pixel_carriage_pass_converter_typed_to_first_slot(row, pattern_buffer=pattern_buffer) for row in self._pixels]
         for raster in self._rasters:
             assert raster.pattern_width <= self._expected_pattern_width, f"Raster {raster} has width of {raster.pattern_width} but expected width <= {self._expected_pattern_width}"
         self._process: list[Knitout_Instruction | Carriage_Pass] = []
@@ -257,7 +260,7 @@ class Dat_to_Knitout_Converter:
         Args:
             knitout_filename (str): The name of the knitout file to write.
         """
-        header_lines = get_machine_header(Knitting_Machine())
+        header = Knitting_Machine_Header(Knitout_Knitting_Machine())
         with open(knitout_filename, "w") as f:
-            f.writelines([str(h) for h in header_lines])
+            f.writelines([str(h) for h in header.header_lines])
             f.writelines([str(e) for e in self._executed_instructions])

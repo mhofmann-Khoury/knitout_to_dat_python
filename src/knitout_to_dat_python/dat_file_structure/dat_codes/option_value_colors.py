@@ -9,11 +9,10 @@ from __future__ import annotations
 from enum import Enum
 
 from knitout_interpreter.knitout_execution_structures.Carriage_Pass import Carriage_Pass
-from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction_Type
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
 from virtual_knitting_machine.machine_components.yarn_management.Yarn_Carrier_Set import Yarn_Carrier_Set
 
-from knitout_to_dat_python.dat_file_structure.dat_codes.dat_file_color_codes import NO_CARRIERS
+from knitout_to_dat_python.dat_file_structure.dat_codes.dat_file_color_codes import NO_CARRIERS, OPTION_LINE_COUNT
 
 
 class Link_Process_Color(Enum):
@@ -441,19 +440,17 @@ class Carriage_Pass_Direction_Color(Enum):
     Unspecified = 1
     """int: Unspecified carriage pass direction."""
 
-    def get_direction(self) -> Carriage_Pass_Direction | None:
+    def get_direction(self) -> Carriage_Pass_Direction:
         """Get the corresponding carriage pass direction.
 
         Returns:
-            Carriage_Pass_Direction | None: The corresponding carriage pass direction for the enumeration.
+            Carriage_Pass_Direction: The corresponding carriage pass direction for the enumeration.
                 None if the direction is unspecified.
         """
         if self is Carriage_Pass_Direction_Color.Leftward:
             return Carriage_Pass_Direction.Leftward
-        elif self is Carriage_Pass_Direction_Color.Rightward:
-            return Carriage_Pass_Direction.Rightward
         else:
-            return None
+            return Carriage_Pass_Direction.Rightward
 
     def __str__(self) -> str:
         """Return string representation of the carriage pass direction color.
@@ -497,16 +494,26 @@ class Carriage_Pass_Direction_Color(Enum):
         Returns:
             Carriage_Pass_Direction_Color: The direction color corresponding to the given carriage pass direction.
         """
-        if carriage_pass.xfer_pass:
+        if Carriage_Pass.is_xfer_pass(carriage_pass):
             return Carriage_Pass_Direction_Color.Unspecified
-        elif carriage_pass.contains_instruction_type(Knitout_Instruction_Type.Drop):
-            return Carriage_Pass_Direction_Color.Rightward
-        elif carriage_pass.direction is Carriage_Pass_Direction.Leftward:
-            return Carriage_Pass_Direction_Color.Leftward  # Left direction marker
-        elif carriage_pass.direction is Carriage_Pass_Direction.Rightward:
-            return Carriage_Pass_Direction_Color.Rightward  # Right direction marker
-        else:
-            return Carriage_Pass_Direction_Color.Unspecified  # No direction marker
+        return Carriage_Pass_Direction_Color.Rightward if carriage_pass.direction is Carriage_Pass_Direction.Rightward else Carriage_Pass_Direction_Color.Leftward
+
+    @staticmethod
+    def get_direction_color_from_pixels(pixels: list[int], check_both_left_and_right: bool = True) -> Carriage_Pass_Direction_Color:
+        """Get the direction color corresponding to the given pixels.
+
+        Args:
+            pixels (int[]): The pixels to determine the pass direction color from.
+
+        Returns:
+            Carriage_Pass_Direction_Color: The direction color corresponding to the given pixels.
+        """
+        left_direction_pixel = pixels[(OPTION_LINE_COUNT * 2) - 1]
+        if check_both_left_and_right:
+            right_direction_pixel = pixels[-2 * OPTION_LINE_COUNT]
+            if left_direction_pixel != right_direction_pixel:
+                raise ValueError(f"Left and right direction pixels don't match: L={left_direction_pixel}, R={right_direction_pixel}")
+        return Carriage_Pass_Direction_Color(left_direction_pixel)
 
 
 class Presser_Setting_Color(Enum):
@@ -627,7 +634,7 @@ def carriers_to_int(carrier_set: Yarn_Carrier_Set | None) -> int:
         return cid
 
 
-def pixel_to_carriers(pixel_value: int) -> Yarn_Carrier_Set | None:
+def pixel_to_carriers(pixel_value: int) -> Yarn_Carrier_Set:
     """Convert a pixel value back to a yarn carrier set.
 
     This function mirrors the inverse logic of carriers_to_int() to decode pixel values from DAT files back into yarn carrier sets.
@@ -637,7 +644,7 @@ def pixel_to_carriers(pixel_value: int) -> Yarn_Carrier_Set | None:
         pixel_value (int): Integer pixel value from DAT file representing carrier information.
 
     Returns:
-        Yarn_Carrier_Set | None: Yarn carrier set containing the decoded carrier numbers (each 1-10), or None if no carriers are specified (pixel_value is 0 or 255).
+        Yarn_Carrier_Set: Yarn carrier set containing the decoded carrier numbers (each 1-10), or an Empty Carrier Set if no carriers are specified (pixel_value is 0 or 255).
 
     Raises:
         ValueError: If the pixel value cannot be decoded to a valid carrier set.
@@ -650,7 +657,7 @@ def pixel_to_carriers(pixel_value: int) -> Yarn_Carrier_Set | None:
     """
     # Handle no carriers case
     if pixel_value == 0 or pixel_value == 255:  # NO_CARRIERS
-        return None
+        return Yarn_Carrier_Set([])
 
     # Handle single carriers (1-10)
     if 1 <= pixel_value <= 10:

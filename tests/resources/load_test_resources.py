@@ -4,6 +4,18 @@ from importlib import resources
 from pathlib import Path
 
 
+def get_test_output_directory() -> Path:
+    """Return the directory used for generated test artifacts, creating it if needed."""
+    output_directory = Path(__file__).parent.parent / "outputs"
+    output_directory.mkdir(parents=True, exist_ok=True)
+    return output_directory
+
+
+def get_test_output_path(filename: str | Path) -> Path:
+    """Return a path for a generated test artifact inside the test output directory."""
+    return get_test_output_directory() / Path(filename).name
+
+
 def load_test_resource(test_resource_filename: str) -> str:
     """
     Load data from a resource file in the resources folder of the current module's package.
@@ -32,10 +44,10 @@ def load_test_resource(test_resource_filename: str) -> str:
 
 def delete_generated_file(filename: str) -> bool:
     """
-    Delete a file that was generated in the current package directory.
+    Delete a file that was generated in the test output directory.
 
-    This function deletes files relative to where this function is defined,
-    not where it's called from. Useful for cleaning up generated files.
+    This function deletes files relative to the test output directory,
+    not where it's called from.
 
     Args:
         filename: Name of the file to delete (e.g., 'output.dat', 'temp.txt')
@@ -48,17 +60,13 @@ def delete_generated_file(filename: str) -> bool:
         OSError: If there's an error deleting the file
 
     Examples:
-        # Delete a file in the same directory as this module
+        # Delete a file in the test output directory
         delete_generated_file('output.dat')
 
         # Delete a file in a subdirectory
         delete_generated_file('temp_file.txt', 'temp')
     """
-    # Get the directory where this module is located
-    current_module_file = Path(__file__).parent
-
-    # Build the full path to the file
-    file_path = current_module_file / filename
+    file_path = get_test_output_path(filename)
 
     try:
         if file_path.exists() and file_path.is_file():

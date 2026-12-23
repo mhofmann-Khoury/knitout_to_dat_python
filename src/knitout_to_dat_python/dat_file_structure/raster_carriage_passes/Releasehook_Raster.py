@@ -4,9 +4,11 @@ This module provides the Releasehook_Raster_Pass class, which extends the Soft_M
 These passes are used to release yarn carriers from the knitting machine's yarn-inserting hook system.
 """
 
-from knitout_interpreter.knitout_operations.kick_instruction import Kick_Instruction
-from virtual_knitting_machine.Knitting_Machine_Specification import Knitting_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.Knitout_Knitting_Machine import Knitout_Machine_Specification
+from knitout_interpreter.knitout_execution_structures.knitout_loops import Knitout_Loop
+from knitout_interpreter.knitout_operations.needle_instructions import Kick_Instruction
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
+from virtual_knitting_machine.machine_components.yarn_management.Yarn_Carrier_Set import Yarn_Carrier_Set
 
 from knitout_to_dat_python.dat_file_structure.dat_codes.dat_file_color_codes import NO_CARRIERS
 from knitout_to_dat_python.dat_file_structure.dat_codes.option_lines import Right_Option_Lines
@@ -14,7 +16,7 @@ from knitout_to_dat_python.dat_file_structure.dat_codes.option_value_colors impo
 from knitout_to_dat_python.dat_file_structure.raster_carriage_passes.Raster_Soft_Miss_Pass import Soft_Miss_Raster_Pass
 
 
-class Releasehook_Raster_Pass(Soft_Miss_Raster_Pass):
+class Releasehook_Raster_Pass[Knitout_LoopT: Knitout_Loop](Soft_Miss_Raster_Pass[Knitout_LoopT]):
     """Extension of Soft_Miss_Raster_Pass class for kickbacks for releasehook operations.
 
     This class creates specialized raster passes for releasehook operations, which are used to release yarn carriers from the knitting machine's yarn-inserting hook.
@@ -24,7 +26,7 @@ class Releasehook_Raster_Pass(Soft_Miss_Raster_Pass):
     def __init__(
         self,
         carrier_position: int,
-        machine_specification: Knitting_Machine_Specification,
+        machine_specification: Knitout_Machine_Specification[Knitout_LoopT],
         min_knitting_slot: int,
         max_knitting_slot: int,
         stitch_number: int = 5,
@@ -54,7 +56,7 @@ class Releasehook_Raster_Pass(Soft_Miss_Raster_Pass):
         """int: The position of the carrier being released from the hook."""
 
         # Note, all releasehook operations must be in a leftward direction.
-        release_kick = Kick_Instruction(self.carrier_position, Carriage_Pass_Direction.Leftward, comment="Kickback for releasehook operation")
+        release_kick = Kick_Instruction(self.carrier_position, Carriage_Pass_Direction.Leftward, Yarn_Carrier_Set([]), comment="Kickback for releasehook operation")
         super().__init__(
             release_kick,
             machine_specification,
@@ -65,7 +67,6 @@ class Releasehook_Raster_Pass(Soft_Miss_Raster_Pass):
             stitch_number=stitch_number,
             speed_number=speed_number,
             presser_setting=presser_setting,
-            pause=pause,
         )
 
     def _set_carrier_options(self) -> None:

@@ -1,8 +1,9 @@
 """Used to run js DAT compiler"""
 
 import platform
+from pathlib import Path
 
-from tests.resources.load_test_resources import load_test_resource
+from tests.resources.load_test_resources import get_test_output_path, load_test_resource
 
 
 def compile_knitout(knitout_file_name: str, output_file_name: str | None = None) -> bool:
@@ -12,6 +13,9 @@ def compile_knitout(knitout_file_name: str, output_file_name: str | None = None)
     :param output_file_name: The name of the output file to create. DAT files for Shima Seiki.
     :return: True if the compiler was successful, False otherwise.
     """
+    if output_file_name is None:
+        output_file_name = Path(knitout_file_name).with_suffix(".dat").name
+    output_file_name = str(get_test_output_path(output_file_name))
     js_compiler_file = load_test_resource("knitout-to-dat.js")
     print(f"\n################Converting {knitout_file_name} to DAT file {output_file_name} ########\n")
     if platform.system() == "Windows":

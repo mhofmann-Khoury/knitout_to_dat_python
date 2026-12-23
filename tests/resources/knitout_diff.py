@@ -14,13 +14,15 @@ Date: 2025
 import difflib
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any, Self
 
 from knitout_interpreter.knitout_language.Knitout_Parser import parse_knitout
+from knitout_interpreter.knitout_operations.Pause_Instruction import Pause_Instruction
 from knitout_interpreter.knitout_operations.carrier_instructions import Yarn_Carrier_Instruction
 from knitout_interpreter.knitout_operations.Header_Line import Knitout_Header_Line, Knitout_Header_Line_Type, Knitout_Version_Line
 from knitout_interpreter.knitout_operations.knitout_instruction import Knitout_Instruction, Knitout_Instruction_Type
 from knitout_interpreter.knitout_operations.Knitout_Line import Knitout_Comment_Line, Knitout_Line
-from knitout_interpreter.knitout_operations.needle_instructions import Needle_Instruction, Xfer_Instruction
+from knitout_interpreter.knitout_operations.needle_instructions import Needle_Instruction, Xfer_Instruction, Directed_Instruction, Two_Needle_Instruction, Yarn_to_Needle_Instruction
 from knitout_interpreter.knitout_operations.Rack_Instruction import Rack_Instruction
 from virtual_knitting_machine.machine_components.carriage_system.Carriage_Pass_Direction import Carriage_Pass_Direction
 
@@ -81,6 +83,7 @@ class Knitout_Diff_Line:
         """
         if isinstance(self.instruction, Knitout_Instruction):
             return self.instruction.instruction_type
+        return None
 
     @property
     def comment(self) -> str | None:
@@ -111,6 +114,14 @@ class Knitout_Diff_Line:
         return isinstance(self.instruction, Knitout_Header_Line)
 
     @property
+    def is_pause(self) -> bool:
+        """
+        Returns:
+            bool: True if this instruction is a pause instruction. False, otherwise.
+        """
+        return isinstance(self.instruction, Pause_Instruction)
+
+    @property
     def only_comment(self) -> bool:
         """
         Returns:
@@ -124,28 +135,41 @@ class Knitout_Diff_Line:
         Returns:
             List of normalized token strings for each type of operation.
         """
-        tokens = []
+        tokens: list[Any] = []
         if isinstance(self.instruction, Knitout_Version_Line):
-            tokens = ["knitout-version", str(self.instruction.version)]
+            tokens = ["knitout-version", self.instruction.version]
         elif isinstance(self.instruction, Knitout_Header_Line):
-            tokens = [str(self.instruction.header_type), str(self.instruction._header_value)]
+            tokens = [self.instruction.header_type, self.instruction.header_value]
         elif isinstance(self.instruction, Knitout_Instruction):
             tokens = [self.instruction.instruction_type]
             if isinstance(self.instruction, Rack_Instruction):
-                tokens.append(str(self.instruction.rack_value))
+                tokens.append(self.instruction.rack_value)
             elif isinstance(self.instruction, Yarn_Carrier_Instruction):
                 tokens.extend([self.instruction.carrier_id])
             elif isinstance(self.instruction, Needle_Instruction):
-                if self.instruction.has_direction:
-                    tokens.append(str(self.instruction.direction))
-                tokens.append(str(self.instruction.needle))
-                if self.instruction.has_second_needle:
-                    tokens.append(str(self.instruction.needle_2))
-                if self.instruction.has_carrier_set:
-                    tokens.append(str(self.instruction.carrier_set))
-        # if self.comment is not None:
-        #     tokens.extend(self.comment)
+                if isinstance(self.instruction, Directed_Instruction):
+                    tokens.append(self.instruction.direction)
+                tokens.append(self.instruction.needle)
+                if isinstance(self.instruction, Two_Needle_Instruction):
+                    tokens.append(self.instruction.needle_2)
+                if isinstance(self.instruction, Yarn_to_Needle_Instruction):
+                    tokens.append(self.instruction.carrier_set)
         return [str(t) for t in tokens]
+
+    def shifted_copy(self, delta: int) -> Self:
+        """
+        Args:
+            delta (int): The amount to shift the needle position by. If this is 0, self is returned.
+
+        Returns:
+            Knitout_Diff_Line: A Knitout_Diff_Line representing the needle operation shifted by the given delta. If this is not a needle operation, returns self.
+        """
+        if delta == 0 or not isinstance(self.instruction, Needle_Instruction):
+            return self
+        else:
+            return self.__class__(self.instruction.shift_needle_position(delta), self.line_number)
+
+
 
 
 class Knitout_Difference_Block_Tag(Enum):
@@ -192,7 +216,7 @@ class Knitout_Difference_Block:
             Returns: True if you can swap the two instruction pairs to form the same set of all needle operations
 
             """
-            if any(not isinstance(l.instruction, Needle_Instruction) or l.instruction.has_second_needle for l in [a1, a2, b1, b2]):
+            if any(isinstance(l.instruction, Two_Needle_Instruction) or not isinstance(l.instruction, Needle_Instruction) for l in [a1, a2, b1, b2]):
                 return False  # incompatible instruction types for all needle swap
             elif a1.operation != b2.operation or a2.operation != b1.operation:
                 return False  # Unswappable pairs of operation
@@ -204,7 +228,8 @@ class Knitout_Difference_Block:
             assert isinstance(a2, Needle_Instruction)
             assert isinstance(b1, Needle_Instruction)
             assert isinstance(b2, Needle_Instruction)
-            if any(l.direction != a1.direction for l in [a2, b1, b2]):  # Directions must match for all elements in the pair
+            if isinstance(a1, Directed_Instruction) and any(not isinstance(l, Directed_Instruction) or l.direction != a1.direction for l in [a2, b1, b2]):
+                # Directions must match for all elements in the pair
                 return False
             elif a1.needle != b2.needle or a2.needle != b1.needle:
                 return False
@@ -523,20 +548,12 @@ class KnitoutDiffer:
         self.ignore_comments: bool = ignore_comments
         self.ignore_whitespace: bool = ignore_whitespace
         self.ignore_version: bool = ignore_version
-        self._lines1 = self._clear_meaningless_content(parse_file(self.file1_path))
+        self._lines1: list[Knitout_Diff_Line] = self._clear_meaningless_content(parse_file(self.file1_path))
         if shift_file1 != 0:
-            for line in self._lines1:
-                if isinstance(line.instruction, Needle_Instruction):
-                    line.instruction._needle += shift_file1  # TODO: Make needle values settable in these instructions or give an easy shift function to get copies at shifted slots.
-                    if line.instruction.has_second_needle:
-                        line.instruction._needle_2 += shift_file1
+            self._lines1 = [l.shifted_copy(shift_file1) for l in self._lines1]
         self._lines2 = self._clear_meaningless_content(parse_file(self.file2_path))
         if shift_file2 != 0:
-            for line in self._lines2:
-                if isinstance(line.instruction, Needle_Instruction):
-                    line.instruction._needle += shift_file2
-                    if line.instruction.has_second_needle:
-                        line.instruction._needle_2 += shift_file2
+            self._lines2 = [l.shifted_copy(shift_file2) for l in self._lines2]
         self._headers1: list[Knitout_Diff_Line] = []
         self._operations1: list[Knitout_Diff_Line] = []
         self._headers2: list[Knitout_Diff_Line] = []
@@ -599,7 +616,7 @@ class KnitoutDiffer:
         blocks_by_direction: list[list[Knitout_Diff_Line]] = []
 
         def _get_op_direction(diff_line: Knitout_Diff_Line) -> None | Carriage_Pass_Direction:
-            if isinstance(diff_line.instruction, Needle_Instruction) and diff_line.instruction.has_direction:
+            if isinstance(diff_line.instruction, Directed_Instruction):
                 return diff_line.instruction.direction
             else:
                 return None
@@ -678,6 +695,8 @@ class KnitoutDiffer:
                 line.comment = None
             if line.is_header:  # Always include  headers
                 meaningful.append(line)
+            elif line.is_pause:  # Skip pauses in diffs
+                continue
             elif line.operation is not None:  # Include lines with operations
                 meaningful.append(line)
             elif not self.ignore_version and line.is_version_line:  # include version lines if not ignoring

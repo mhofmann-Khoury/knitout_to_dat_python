@@ -7,7 +7,7 @@ from pathlib import Path
 
 def cleanup_test_files(extensions: list[str] | None = None, preserve_set: set[str] | None = None) -> int:
     """
-    Clean up test files with specified extensions from the current directory.
+    Clean up test files with specified extensions from the test output directory.
 
     Args:
         extensions: List of file extensions to delete (default: ['.k', '.dat']).
@@ -22,8 +22,7 @@ def cleanup_test_files(extensions: list[str] | None = None, preserve_set: set[st
     if preserve_set is None:
         preserve_set = set()
 
-    # Get the current directory
-    current_path = Path(".")
+    output_directory = Path(__file__).parent / "outputs"
 
     deleted_count = 0
 
@@ -31,7 +30,7 @@ def cleanup_test_files(extensions: list[str] | None = None, preserve_set: set[st
     for ext in extensions:
         # Use glob to find files with the current extension (no recursion)
         pattern = f"*{ext}"
-        matching_files = current_path.glob(pattern)
+        matching_files = output_directory.glob(pattern)
 
         for file_path in matching_files:
             # Skip if file is in preserve list
